@@ -84,12 +84,11 @@ MODE_SCORES = {
     BIG: (30, 60),
 }
 
-#: auto_advance 时的默认下一模式（确定性便于复现；服务可强制指定）
+#: auto_advance 时的默认下一模式（BIG 完成后不再自动循环）
 AUTO_ADVANCE_NEXT = {
     FIXED: RANDOM_FIXED,
     RANDOM_FIXED: SMALL,
     SMALL: BIG,
-    BIG: SMALL,
 }
 
 #: 待激活靶显示时长（s），仅 RANDOM_FIXED/SMALL/BIG 生效
@@ -270,6 +269,7 @@ class RuneStateMachine:
         self.speed = 0.0
         self.a = None
         self.omega = None
+        self.finished = False
         self.stage_completed = False
         self._completed_info = None
         self._pending_since = now
@@ -303,6 +303,7 @@ class RuneStateMachine:
             "balls_fired": self.balls_fired,
             "a": self.a,
             "omega": self.omega,
+            "finished": self.finished,
             "mode_t0": self._mode_started_at,
             "stage_completed": self.stage_completed,
             "accepting_hits": self.accepting_hits,
@@ -426,8 +427,14 @@ class RuneStateMachine:
                 self.stage_completed = True
                 self._completed_info = {"mode": self.mode, "round": self.round}
                 if self.auto_advance:
-                    self.advance(now=self._now, reason="auto")
-                    advanced = True
+                    if self.mode == BIG:
+                        # 完整序列 fixed -> random_fixed -> small -> big
+                        # 完成后停止，不再回到 small。
+                        self.finished = True
+                        self.pending = None
+                    else:
+                        self.advance(now=self._now, reason="auto")
+                        advanced = True
             else:
                 self._pick_pending(self._now)
 
@@ -479,13 +486,25 @@ class RuneStateMachine:
     ) -> AdvanceResult:
         """推进到下一阶段/轮（或强制指定模式），清空 5 靶灯态、重新选首个待激活靶。
 
-        默认序列：FIXED→RANDOM_FIXED→SMALL→BIG→SMALL→BIG...；
+        默认序列：FIXED→RANDOM_FIXED→SMALL→BIG，BIG 完成后自动停止；
         ``mode`` 可强制指定（/rune/set_mode、/rune/next_stage 使用）。
         big 模式每轮随机或使用给定的 a/omega；round 在进入每个 SMALL/BIG 轮时 +1。
         """
         now = float(self._now if now is None else now)
         prev_mode = self.mode
         if mode is None:
+            if self.mode == BIG:
+                self.finished = True
+                self.pending = None
+                return AdvanceResult(
+                    prev_mode=prev_mode,
+                    new_mode=BIG,
+                    round=self.round,
+                    a=self.a,
+                    omega=self.omega,
+                    t0=self._mode_started_at,
+                    reason="finished",
+                )
             new_mode = AUTO_ADVANCE_NEXT[self.mode]
         else:
             if mode not in MODES:
@@ -503,6 +522,7 @@ class RuneStateMachine:
         else:
             self.round = 0
         self.mode = new_mode
+        self.finished = False
         self.a = new_a
         self.omega = new_omega
         self.target_states = [TARGET_OFF] * self.target_count

@@ -337,7 +337,27 @@ center_pitch =
 
 手动传入的 `home_yaw_deg`、`home_pitch_deg` 只作为初始采样姿态和拟合失败时的回退值。
 
-## 8. 小机关运动模型
+## 8. 固定靶与随机固定靶
+
+`fixed` 和 `random_fixed` 阶段的转盘角速度为 0：
+
+```text
+phase_rate = 0
+phase_future = phase_at_switch
+```
+
+两者的区别是：
+
+- `fixed`：pending 未命中时保持当前目标；
+- `random_fixed`：待激活靶每 3 秒切换一次。
+
+跟踪节点对这两种模式都使用静止目标预测。
+
+为兼容固定靶阶段没有“目标闪现”的情况，跟踪节点检测到有效 pending 靶后会
+立即进入 AIMING，不等待位置跳变确认。`random_fixed` 换靶后也直接瞄准新
+pending 靶。
+
+## 9. 小机关运动模型
 
 小机关角速度恒定：
 
@@ -357,7 +377,7 @@ phase(t) = phase0 + direction × (π/3) × (t - t_switch)
 (t - t_switch) = now - t_switch + shot_lead_time
 ```
 
-## 9. 大机关运动模型
+## 10. 大机关运动模型
 
 大机关瞬时角速度：
 
@@ -403,7 +423,7 @@ phase_rate_future =
 
 大机关的 `a、omega、t0` 从 `/rune/<side>/mode` 获取。模式尚未到达时，使用 `/rune/state.speed` 做短时近似。
 
-## 10. 跟踪与射击状态机
+## 11. 跟踪与射击状态机
 
 ```text
 CALIBRATING
@@ -419,6 +439,8 @@ FIRE
 RETURN
     ↓ 回中心
 READY 或直接 AIMING
+    ↓ 四种模式全部完成
+FINISHED
 ```
 
 ### 10.1 READY
@@ -466,7 +488,19 @@ fire_tolerance_deg   = 0.75
   - 第一枪之后：如果存在有效 pending 靶，直接进入 AIMING；
   - 如果暂时没有有效 pending 靶，进入 READY 等待。
 
-## 11. 输入失效保护
+### 10.5 FINISHED
+
+当检测到五个靶全部为 `active` 且不存在 `pending` 时，连续确认 3 帧后：
+
+- 发布一次 `mode=0`；
+- 状态进入 `FINISHED`；
+- 不再发布云台或开火命令；
+- 节点需要重新启动才能重新开始。
+
+裁判状态机在 `fixed → random_fixed → small → big` 完成后不再自动切回
+`small`。
+
+## 12. 输入失效保护
 
 以下任一数据超时会触发安全停止：
 
@@ -484,9 +518,9 @@ fire_tolerance_deg   = 0.75
 
 重新收到有效数据后重新执行自动找中心和状态机。
 
-## 12. 主要参数
+## 13. 主要参数
 
-### 12.1 标定与中心
+### 13.1 标定与中心
 
 | 参数 | 默认值 | 说明 |
 |---|---:|---|
@@ -500,14 +534,21 @@ fire_tolerance_deg   = 0.75
 | `min_orbit_radius_px` | 40.0 | 最小旋转半径 |
 | `max_orbit_radius_px` | 400.0 | 最大旋转半径 |
 
-### 12.2 小机关
+### 13.2 机关模式
 
 | 参数 | 默认值 |
 |---|---:|
 | `omega` | `π/3 rad/s` |
 | `omega_sign` | 1.0 |
 
-### 12.3 射击
+| 模式 | 角速度 |
+|---|---|
+| `fixed` | 0 |
+| `random_fixed` | 0 |
+| `small` | `π/3 rad/s` |
+| `big` | `a·sin(omega·(t-t0)) + (2.090-a)` |
+
+### 13.3 射击
 
 | 参数 | 默认值 | 说明 |
 |---|---:|---|
@@ -519,7 +560,7 @@ fire_tolerance_deg   = 0.75
 | `return_tolerance_deg` | 0.75 | 回中心容差 |
 | `return_delay_sec` | 0.10 | 回中后等待时间 |
 
-### 12.4 目标切换
+### 13.4 目标切换
 
 | 参数 | 默认值 | 说明 |
 |---|---:|---|
@@ -530,7 +571,7 @@ fire_tolerance_deg   = 0.75
 | `final_target_confirm_frames` | 3 | 最后靶确认帧数 |
 | `continuous_after_first_shot` | true | 首枪后是否直接连续射击 |
 
-### 12.5 云台
+### 13.5 云台
 
 | 参数 | 默认值 |
 |---|---:|
@@ -541,7 +582,7 @@ fire_tolerance_deg   = 0.75
 | `yaw_error_sign` | -1.0 |
 | `pitch_error_sign` | 1.0 |
 
-## 13. 构建
+## 14. 构建
 
 ```bash
 cd /home/wsxjr/Documents/Codex/2026-11-14/github-comltianze-devlrobomini-sim/robomini_sim/ros2_ws
@@ -562,9 +603,9 @@ colcon build --symlink-install \
   --packages-select robomini_interfaces vision_auto_aim target_tracker
 ```
 
-## 14. 运行
+## 15. 运行
 
-### 14.1 一键启动
+### 15.1 一键启动
 
 ```bash
 cd /home/wsxjr/Documents/Codex/2026-11-14/github-comltianze-devlrobomini-sim/robomini_sim/ros2_ws
@@ -583,9 +624,10 @@ ros2 launch target_tracker auto_aim.launch.py
 - 云台节点；
 - 相机识别；
 - 跟踪与射击状态机；
-- 自动切换到小机关。
+- 从 `fixed` 开始，自动依次完成 `random_fixed`、`small`、`big`；
+- 大机关完成后停止，不再自动循环。
 
-### 14.2 常用 Launch 参数
+### 15.2 常用 Launch 参数
 
 ```bash
 ros2 launch target_tracker auto_aim.launch.py \
@@ -593,7 +635,7 @@ ros2 launch target_tracker auto_aim.launch.py \
   side:=blue \
   show_camera:=true \
   enable_tracker:=true \
-  start_small_rune:=true \
+  start_small_rune:=false \
   home_yaw_deg:=0.0 \
   home_pitch_deg:=10.0 \
   shot_lead_time_sec:=0.15 \
@@ -609,7 +651,7 @@ ros2 launch target_tracker auto_aim.launch.py \
   enable_tracker:=false
 ```
 
-## 15. 调试方法
+## 16. 调试方法
 
 查看识别结果：
 
@@ -647,7 +689,7 @@ ros2 topic echo /vision_to_gimbal
 ros2 topic echo /gimbal_to_vision --once
 ```
 
-## 16. 已知限制
+## 17. 已知限制
 
 1. 自动找中心使用所有可见旋转靶板的共同圆，没有严格区分正反面的己方五个靶板。
 2. 识别结果没有稳定的目标 ID，目标关联依赖位置和状态。
@@ -657,7 +699,7 @@ ros2 topic echo /gimbal_to_vision --once
 6. 当前没有自动化单元测试和长时间连续运行测试。
 7. 最近修改后已验证构建和 Launch 解析，但仍需完整实战流程测试。
 
-## 17. 验收清单
+## 18. 验收清单
 
 - [ ] 启动后进入 `CALIBRATING`
 - [ ] RANSAC 拟合成功并进入 `CENTERING`

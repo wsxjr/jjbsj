@@ -85,8 +85,8 @@ def generate_launch_description():
         ),
         DeclareLaunchArgument(
             "start_small_rune",
-            default_value="true",
-            description="启动后是否自动将能量机关切换到 small 模式",
+            default_value="false",
+            description="启动后是否跳过 fixed/random_fixed，直接切到 small 模式",
         ),
         DeclareLaunchArgument(
             "home_yaw_deg",

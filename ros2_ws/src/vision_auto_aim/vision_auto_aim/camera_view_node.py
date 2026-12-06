@@ -551,6 +551,8 @@ class CameraViewNode(Node):
             return (255, 255, 0)
         if state == "CENTERING":
             return (255, 120, 0)
+        if state == "FINISHED":
+            return (0, 0, 255)
         return (180, 180, 180)
 
 

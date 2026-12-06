@@ -9,6 +9,7 @@
 * AIMING：按当前小机关或大机关运动模型，预测射击提前量后的位置；
 * FIRE：云台到位后只发送一次 mode=2；
 * RETURN：回到机关中心，然后重新进入 READY。
+* FINISHED：四种模式全部完成后发布 mode=0 并停止。
 
 小机关使用 pi/3 rad/s 恒定角速度；大机关使用裁判下发的 a、omega、t0
 计算正弦变化角速度。两种模式共用同一个云台中心、运动和射击状态机。
@@ -44,6 +45,9 @@ STATE_READY = "READY"
 STATE_AIMING = "AIMING"
 STATE_FIRE = "FIRE"
 STATE_RETURN = "RETURN"
+STATE_FINISHED = "FINISHED"
+
+RUNE_MODES = ("fixed", "random_fixed", "small", "big")
 
 
 class TrackerNode(Node):
@@ -98,6 +102,8 @@ class TrackerNode(Node):
         self.declare_parameter("switch_reacquire_timeout_sec", 1.0)
         self.declare_parameter("final_target_active_count", 4)
         self.declare_parameter("final_target_confirm_frames", 3)
+        self.declare_parameter("finished_active_count", 5)
+        self.declare_parameter("finished_confirm_frames", 3)
         self.declare_parameter("continuous_after_first_shot", True)
 
         self.declare_parameter("yaw_limit_deg", 90.0)
@@ -226,6 +232,12 @@ class TrackerNode(Node):
         self.final_target_confirm_frames = max(
             1, int(self.get_parameter("final_target_confirm_frames").value)
         )
+        self.finished_active_count = max(
+            1, int(self.get_parameter("finished_active_count").value)
+        )
+        self.finished_confirm_frames = max(
+            1, int(self.get_parameter("finished_confirm_frames").value)
+        )
         self.continuous_after_first_shot = bool(
             self.get_parameter("continuous_after_first_shot").value
         )
@@ -276,6 +288,7 @@ class TrackerNode(Node):
         self._switch_candidate_count = 0
         self._last_pending_time = -1.0e9
         self._final_target_count = 0
+        self._finished_count = 0
         self._shot_count = 0
         self._switch_time = -1.0e9
         self._switch_phase = 0.0
@@ -374,7 +387,7 @@ class TrackerNode(Node):
 
     def _on_rune_state(self, msg: RuneState) -> None:
         """从裁判状态获取当前模式和瞬时角速度。"""
-        if msg.mode in ("small", "big"):
+        if msg.mode in RUNE_MODES:
             if self._motion_mode != msg.mode:
                 self.get_logger().info(f"rune mode changed: {msg.mode}")
             self._motion_mode = msg.mode
@@ -389,7 +402,7 @@ class TrackerNode(Node):
             return
 
         mode = str(data.get("mode", ""))
-        if mode in ("small", "big"):
+        if mode in RUNE_MODES:
             self._motion_mode = mode
         if mode != "big":
             return
@@ -422,6 +435,8 @@ class TrackerNode(Node):
     def _control_loop(self) -> None:
         now = self._now()
         self._publish_state(now)
+        if self._state == STATE_FINISHED:
+            return
         if not self._inputs_ready(now):
             return
 
@@ -430,6 +445,13 @@ class TrackerNode(Node):
         )
         if new_detection:
             self._processed_detection_serial = self._detection_serial
+            if self._detect_all_targets_complete():
+                self._finished_count += 1
+            else:
+                self._finished_count = 0
+            if self._finished_count >= self.finished_confirm_frames:
+                self._finish_all_modes(now)
+                return
 
         target = self._select_target(self._detections.detections)
         if self._state == STATE_CALIBRATING:
@@ -680,6 +702,15 @@ class TrackerNode(Node):
 
         self._last_pending_time = now
 
+        # fixed/random_fixed 阶段本身可能没有“闪现”动作。只要检测到有效
+        # pending 靶，就直接以当前靶心进入瞄准，不再等待位置跳变确认。
+        if (
+            new_detection
+            and self._motion_mode in ("fixed", "random_fixed")
+        ):
+            self._begin_aiming(target, now, f"{self._motion_mode} pending target")
+            return
+
         # 第一枪后不再等待 pending 闪现。只要识别到一个有效 pending 靶，
         # 就立刻重新进入预测瞄准；如果命中，下一帧自然选到下一阶段的新靶。
         if (
@@ -718,6 +749,33 @@ class TrackerNode(Node):
         return (
             active_count >= self.final_target_active_count
             and pending_count >= 1
+        )
+
+    def _detect_all_targets_complete(self) -> bool:
+        """检测全部靶已完成：所有靶 active 且不存在 pending。"""
+        active_count = sum(
+            1 for target in self._detections.detections
+            if target.state == "active"
+        )
+        pending_count = sum(
+            1 for target in self._detections.detections
+            if target.state == "pending"
+        )
+        return (
+            active_count >= self.finished_active_count
+            and pending_count == 0
+        )
+
+    def _finish_all_modes(self, now: float) -> None:
+        """发布一次停止命令并永久进入 FINISHED，直到节点重新启动。"""
+        idle = VisionToGimbal()
+        idle.mode = MODE_IDLE
+        self.pub_command.publish(idle)
+        self._commanding = False
+        self._finished_count = 0
+        self._enter_state(STATE_FINISHED, now)
+        self.get_logger().info(
+            "all four rune modes completed; tracker stopped"
         )
 
     def _begin_aiming(self, target, now: float, reason: str) -> None:
@@ -828,6 +886,10 @@ class TrackerNode(Node):
             phase_rate = self.omega_sign * self.omega
             phase = self._switch_phase + phase_rate * elapsed
             return phase, phase_rate
+
+        if self._motion_mode in ("fixed", "random_fixed"):
+            # 固定靶和随机固定靶阶段，转盘角速度为 0。
+            return self._switch_phase, 0.0
 
         if (
             self._big_a is not None
@@ -1038,6 +1100,7 @@ class TrackerNode(Node):
         self._calibration_samples.clear()
         self._set_pending_reference(None)
         self._final_target_count = 0
+        self._finished_count = 0
         self._shot_count = 0
         self._processed_detection_serial = -1
 
