@@ -20,7 +20,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 def generate_launch_description():
     """创建完整自瞄演示的 Launch 描述。"""
     sim_launch = os.path.join(
-        get_package_share_directory("robomini_sim"),
+        get_package_share_directory("robomini_bringup"),
         "launch",
         "sim.launch.py",
     )

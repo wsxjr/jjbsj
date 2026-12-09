@@ -1,1 +1,0 @@
-"""ROBOMINI target tracking package."""

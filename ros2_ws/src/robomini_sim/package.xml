@@ -3,26 +3,22 @@
 <package format="3">
   <name>robomini_sim</name>
   <version>0.1.0</version>
-  <description>ROS 2 侧：ros_gz 桥接配置、能量机关裁判状态机、发射架封装、launch。</description>
+  <description>ROS 2 能量机关裁判状态机、发射架封装和桥接配置。</description>
   <maintainer email="ros2-sim@robomini.local">ros2-sim</maintainer>
   <license>Apache-2.0</license>
 
-  <exec_depend>rclpy</exec_depend>
-  <exec_depend>std_msgs</exec_depend>
-  <exec_depend>rosgraph_msgs</exec_depend>
-  <exec_depend>std_srvs</exec_depend>
-  <exec_depend>builtin_interfaces</exec_depend>
-  <exec_depend>sensor_msgs</exec_depend>
-  <exec_depend>robomini_interfaces</exec_depend>
-  <exec_depend>ros_gz_bridge</exec_depend>
-  <exec_depend>ros_gz_sim</exec_depend>
-  <exec_depend>launch</exec_depend>
-  <exec_depend>launch_ros</exec_depend>
-  <exec_depend>ament_index_python</exec_depend>
+  <buildtool_depend>ament_cmake</buildtool_depend>
 
+  <depend>rclcpp</depend>
+  <depend>std_msgs</depend>
+  <depend>std_srvs</depend>
+  <depend>builtin_interfaces</depend>
+  <depend>sensor_msgs</depend>
+  <depend>robomini_interfaces</depend>
+  <depend>jsoncpp</depend>
   <test_depend>python3-pytest</test_depend>
 
   <export>
-    <build_type>ament_python</build_type>
+    <build_type>ament_cmake</build_type>
   </export>
 </package>

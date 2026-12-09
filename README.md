@@ -31,12 +31,12 @@ scripts/build.sh --packages-up-to robomini_sim
 ```bash
 source /opt/ros/jazzy/setup.bash
 source ros2_ws/install/setup.bash
-ros2 launch robomini_sim sim.launch.py                 # 无头（推荐服务器/远程）
-ros2 launch robomini_sim sim.launch.py gui:=true       # 打开 Gazebo GUI（需要 DISPLAY）
+ros2 launch robomini_bringup sim.launch.py                 # 无头（推荐服务器/远程）
+ros2 launch robomini_bringup sim.launch.py gui:=true       # 打开 Gazebo GUI（需要 DISPLAY）
 
 # 渲染后端：默认 auto（检测到 NVIDIA GPU 时自动用 EGL/GPU）
-ros2 launch robomini_sim sim.launch.py render_backend:=gpu
-ros2 launch robomini_sim sim.launch.py render_backend:=cpu
+ros2 launch robomini_bringup sim.launch.py render_backend:=gpu
+ros2 launch robomini_bringup sim.launch.py render_backend:=cpu
 ```
 
 常用 launch 参数：

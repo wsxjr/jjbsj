@@ -1,1 +1,0 @@
-"""ROBOMINI camera viewer package."""
